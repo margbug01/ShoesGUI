@@ -21,6 +21,7 @@ git clone -c core.autocrlf=false https://github.com/cfal/shoes.git native/build
 git -C native/build checkout fb1fa5b8bbc5326c86a02fb4b1f17b37ca41d018
 git -C native/build apply ../hysteria2.patch
 git -C native/build apply ../backport.patch
+git -C native/build apply ../mixed-http-buffer.patch
 cd native/build
 cargo +1.95.0 test --locked hysteria2 --lib
 cargo +1.95.0 build --locked --release --bin shoes
@@ -30,7 +31,11 @@ Windows 必须在新克隆中保留 LF（上面的 `-c core.autocrlf=false` 会�
 
 构建成功后，退出 Shoes，先备份 `outputs/shoes.exe`，再将 `native/build/target/release/shoes.exe` 放到该位置。不要只更新 GUI，否则原版内核会拒绝 `hysteria2` 配置。GUI 的编译方法见主 README。
 
-macOS（Apple 芯片）需要 Xcode Command Line Tools、Git 和 Rust 1.95.0（`rustup toolchain install 1.95.0 --profile minimal`），不需要 CMake，也没有换行问题。在本仓库根目录执行上面同样的七条命令，产物是 `native/build/target/release/shoes`（Mach-O arm64）。把它复制到 `work/resources/darwin-arm64/shoes`，`mygo build` 会打进 `ShoesGUI.app/Contents/Resources/`。发版时 Windows 内核放在 `work/resources/windows-amd64/shoes.exe`，`mygo build` 会放到 `ShoesGUI.exe` 旁边，也会打进自动更新包。这两个位置都在 `.gitignore` 里，不进仓库。2026-10-27 在 macOS 上按此构建，`cargo +1.95.0 test --locked hysteria2 --lib` 14 项通过。
+macOS（Apple 芯片）需要 Xcode Command Line Tools、Git 和 Rust 1.95.0（`rustup toolchain install 1.95.0 --profile minimal`），不需要 CMake，也没有换行问题。在本仓库根目录执行上面同样的八条命令，产物是 `native/build/target/release/shoes`（Mach-O arm64）。把它复制到 `work/resources/darwin-arm64/shoes`，`mygo build` 会打进 `ShoesGUI.app/Contents/Resources/`。发版时 Windows 内核放在 `work/resources/windows-amd64/shoes.exe`，`mygo build` 会放到 `ShoesGUI.exe` 旁边，也会打进自动更新包。这两个位置都在 `.gitignore` 里，不进仓库。2026-10-27 在 macOS 上按此构建，`cargo +1.95.0 test --locked hysteria2 --lib` 14 项通过。
+
+## mixed 入站长 URL 修复（2026-12-02）
+
+`mixed-http-buffer.patch` 在 `backport.patch` 之后应用。mixed 入站为了分辨 SOCKS5 和 HTTP 只开了 400 字节缓冲，分出 HTTP 后仍用它读请求头，请求行加头部超过 400 字节的普通 `http://` 代理请求会以 `cache is full` 被断开（HTTPS 走 CONNECT 不受影响）。补丁在分出 HTTP 后把缓冲扩到 HTTP 入站同样的 32 KB。上游 v0.3.8 之后仍是 400，未修。
 
 ## 上游修复移植（2026-11-08）
 

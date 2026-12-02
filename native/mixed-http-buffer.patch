@@ -1,0 +1,79 @@
+diff --git a/src/mixed_handler.rs b/src/mixed_handler.rs
+index 7f2f84c..853af0a 100644
+--- a/src/mixed_handler.rs
++++ b/src/mixed_handler.rs
+@@ -18,7 +18,7 @@ use crate::client_proxy_selector::ClientProxySelector;
+ use crate::http_handler::setup_http_server_stream_inner;
+ use crate::resolver::Resolver;
+ use crate::socks_handler::{VER_SOCKS5, setup_socks_server_stream_inner};
+-use crate::stream_reader::StreamReader;
++use crate::stream_reader::{DEFAULT_BUFFER_SIZE, StreamReader};
+ use crate::tcp::tcp_handler::{TcpServerHandler, TcpServerSetupResult};
+ 
+ /// Mixed HTTP+SOCKS5 server handler.
+@@ -108,6 +108,9 @@ impl TcpServerHandler for MixedTcpServerHandler {
+                 "Mixed handler: detected HTTP protocol (first byte: 0x{:02x})",
+                 first_byte
+             );
++            // The request line and headers must fit in the buffer, as they
++            // do in the HTTP handler: a long URL overflows 400 bytes.
++            stream_reader.grow(DEFAULT_BUFFER_SIZE);
+ 
+             setup_http_server_stream_inner(
+                 self.http_auth_token.as_deref(),
+@@ -183,6 +186,21 @@ mod tests {
+         }
+     }
+ 
++    #[tokio::test]
++    async fn plain_http_request_with_long_url_is_accepted() {
++        let token = BASE64.encode("user:password");
++        let request = format!(
++            "GET http://example.com/q?u={} HTTP/1.1\r\nHost: example.com\r\nProxy-Authorization: Basic {token}\r\n\r\n",
++            "A".repeat(600)
++        );
++        let (mut client, server) = tokio::io::duplex(4096);
++        client.write_all(request.as_bytes()).await.unwrap();
++        client.shutdown().await.unwrap();
++        if let Err(e) = handler().setup_server_stream(Box::new(server)).await {
++            panic!("long plain HTTP request rejected: {e}");
++        }
++    }
++
+     #[tokio::test]
+     async fn neither_protocol_can_bypass_configured_authentication() {
+         for request in [
+diff --git a/src/stream_reader.rs b/src/stream_reader.rs
+index 9a0f4ad..28030ca 100644
+--- a/src/stream_reader.rs
++++ b/src/stream_reader.rs
+@@ -3,7 +3,7 @@ use tokio::io::AsyncReadExt;
+ 
+ use crate::util::allocate_vec;
+ 
+-const DEFAULT_BUFFER_SIZE: usize = 32768;
++pub const DEFAULT_BUFFER_SIZE: usize = 32768;
+ const ERROR_ON_BARE_LF: bool = true;
+ 
+ pub struct StreamReader {
+@@ -26,6 +26,20 @@ impl StreamReader {
+         }
+     }
+ 
++    /// Grows the buffer to buffer_size, the longest line it can read,
++    /// keeping the data not yet parsed.
++    pub fn grow(&mut self, buffer_size: usize) {
++        if buffer_size <= self.buf.len() {
++            return;
++        }
++        let len = self.end_offset - self.start_offset;
++        let mut buf = allocate_vec(buffer_size).into_boxed_slice();
++        buf[..len].copy_from_slice(&self.buf[self.start_offset..self.end_offset]);
++        self.buf = buf;
++        self.start_offset = 0;
++        self.end_offset = len;
++    }
++
+     fn reset_buf_offset(&mut self) {
+         if self.start_offset == 0 {
+             return;
